@@ -674,7 +674,10 @@ body {
   color: var(--blue);
   transition: background 0.15s, border-color 0.15s;
 }
-.chip:hover { background: var(--blue); color: white; border-color: var(--blue); }
+.chip:hover:not(:disabled) { background: var(--blue); color: white; border-color: var(--blue); }
+.chip:disabled { opacity: .5; cursor: not-allowed; }
+.chat-input { min-width: 0; }
+#accessCodeLabel[hidden] { display: none; }
 
 /* RISK STRATIFICATION */
 .risk-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; margin-bottom: 1.25rem; }
@@ -1401,23 +1404,36 @@ body {
 
       <div class="algo-box warning" style="margin-bottom:1.25rem;">
         <div class="algo-box-label">Educational Use Only</div>
-        <p>This AI assistant provides information based on <strong>ACOG Practice Bulletin No. 222</strong>. It is a learning aid, not a substitute for clinical judgment, attending guidance, or institutional protocols. Always consult your supervising physician for real patient care decisions.</p>
+        <p>Use fictional cases only. Do not enter patient names, dates of birth, medical record numbers, or other identifying details. AI answers are not guideline-verified; they can be wrong. Always verify recommendations with current sources and your supervising physician. Live AI sends the question and recent chat history to an external AI provider.</p>
       </div>
 
       <div class="consult-container">
         <div class="consult-header">
           <div>
-            <div class="consult-title">Preeclampsia Consult — ACOG PB-222 Reference</div>
-            <div class="consult-subtitle">Ask about diagnosis, management, dosing, delivery timing, or guidelines</div>
+            <div class="consult-title">Preeclampsia Learning Assistant</div>
+            <div class="consult-subtitle">Ask educational questions or find official references without an API.</div>
           </div>
           <span class="consult-badge">Resident Tool</span>
         </div>
-        <div class="chat-messages" id="chatMessages">
+        <div style="padding:1rem 1.5rem;border-bottom:1px solid var(--gray-200);display:flex;gap:.75rem;flex-wrap:wrap;align-items:flex-end;">
+          <label style="flex:1;min-width:160px;font-size:.82rem;font-weight:600;">Learning mode
+            <select id="chatMode" class="chat-input" style="display:block;width:100%;margin-top:.35rem" onchange="changeChatMode()">
+              <option value="ai">Live AI tutor</option>
+              <option value="references">Official reference finder (no API)</option>
+            </select>
+          </label>
+          <label id="accessCodeLabel" style="flex:1;min-width:160px;font-size:.82rem;font-weight:600;">Resident access code
+            <input id="chatAccessCode" type="password" class="chat-input" style="display:block;width:100%;margin-top:.35rem" maxlength="256" autocomplete="off" placeholder="Code from site administrator">
+          </label>
+          <button class="chip" id="clearChat" type="button" onclick="clearChat()">Clear chat</button>
+          <p id="chatStatus" role="status" style="flex-basis:100%;font-size:.76rem;color:var(--gray-600)">Live AI requires a resident access code. The reference finder needs no code or API.</p>
+        </div>
+        <div class="chat-messages" id="chatMessages" role="log" aria-live="polite" aria-label="Learning assistant messages">
           <div class="msg ai">
             <div class="msg-avatar">AI</div>
             <div class="msg-bubble">
               <strong>Preeclampsia Clinical Reference — Ready.</strong><br><br>
-              I answer questions based strictly on <strong>ACOG Practice Bulletin No. 222</strong>. Ask me about:<br><br>
+              I can help you study preeclampsia using fictional cases and general educational questions. I do not independently verify guidelines. You can also look up official sources without using AI. Ask about:<br><br>
               • Diagnostic criteria and severe features<br>
               • Delivery timing decisions<br>
               • Drug dosing (Mg, labetalol, nifedipine)<br>
@@ -1432,16 +1448,16 @@ body {
           <div class="dot"></div><div class="dot"></div><div class="dot"></div>
         </div>
         <div class="chat-input-bar">
-          <input type="text" class="chat-input" id="chatInput" placeholder="e.g., When do I deliver with severe features at 32 weeks?" onkeydown="if(event.key==='Enter') sendMsg()">
+          <input type="text" class="chat-input" id="chatInput" aria-label="Educational question" maxlength="2000" placeholder="e.g., Review severe features in a simulated case" onkeydown="if(event.key==='Enter') sendMsg()">
           <button class="chat-send" id="sendBtn" onclick="sendMsg()">Send →</button>
         </div>
-        <div class="suggested-chips">
-          <span class="chip" onclick="quickAsk(this.textContent)">Mg toxicity signs & antidote</span>
-          <span class="chip" onclick="quickAsk(this.textContent)">Delivery criteria severe features</span>
-          <span class="chip" onclick="quickAsk(this.textContent)">HELLP vs preeclampsia differences</span>
-          <span class="chip" onclick="quickAsk(this.textContent)">Postpartum preeclampsia workup</span>
-          <span class="chip" onclick="quickAsk(this.textContent)">Aspirin prophylaxis criteria</span>
-          <span class="chip" onclick="quickAsk(this.textContent)">Labetalol vs nifedipine choice</span>
+        <div class="suggested-chips" id="chatChips">
+          <button type="button" class="chip" onclick="quickAsk(this.textContent)">Mg toxicity signs & antidote</button>
+          <button type="button" class="chip" onclick="quickAsk(this.textContent)">Delivery criteria severe features</button>
+          <button type="button" class="chip" onclick="quickAsk(this.textContent)">HELLP vs preeclampsia differences</button>
+          <button type="button" class="chip" onclick="quickAsk(this.textContent)">Postpartum preeclampsia workup</button>
+          <button type="button" class="chip" onclick="quickAsk(this.textContent)">Aspirin prophylaxis criteria</button>
+          <button type="button" class="chip" onclick="quickAsk(this.textContent)">Labetalol vs nifedipine choice</button>
         </div>
       </div>
     </div>
@@ -1722,62 +1738,128 @@ document.getElementById('riskForm').addEventListener('submit', function(e) {
     </div>`;
 });
 
-// AI CHAT
+// AI CHAT (resident-only, through the same-origin Netlify function)
 let history = [];
+let chatBusy = false;
+
+const REFERENCES = [
+  { title: 'ACOG Practice Bulletin 222 — Gestational Hypertension and Preeclampsia', url: 'https://s3.amazonaws.com/cdn.smfm.org/media/4542/ACOG_Gestational_Hypertension_and_Preeclampsia.pdf', terms: /diagnos|criterion|criteria|severe|hellp|protein|lab|deliver|management|magnesium|\bmg\b|eclampsia|seizure|postpartum|renal|toxicity|antidote|prevention/i },
+  { title: 'ACOG Committee Opinion 767 — Emergent Therapy for Acute-Onset Severe Hypertension', url: 'https://pubmed.ncbi.nlm.nih.gov/30575639/', terms: /hypertension|blood pressure|\bbp\b|labetalol|nifedipine|hydralazine|antihypertens|postpartum|acute|emergenc/i },
+  { title: 'ACOG/SMFM Practice Advisory — Low-Dose Aspirin for Preeclampsia Prevention', url: 'https://publications.smfm.org/publications/433-acog-smfm-practice-advisory-low-dose-aspirin-use/', terms: /aspirin|prophylaxis|prevent|risk|ivf|obesity/i },
+  { title: 'SMFM Consult Series 58 — Late-Preterm Antenatal Corticosteroids', url: 'https://publications.smfm.org/publications/427-society-for-maternal-fetal-medicine-consult-series-58/', terms: /steroid|betamethasone|dexamethasone|preterm|deliver/i },
+  { title: 'SOAP Consensus Statement — Thrombocytopenia and Neuraxial Procedures', url: 'https://www.soap.org/assets/docs/Consensus/SOAP%20Consensus%20Statement%20Thrombocytopenia%202021.pdf', terms: /platelet|thrombocytopen|epidural|spinal|neuraxial|anesthesia|hellp/i }
+];
+
+function changeChatMode() {
+  if (chatBusy) return;
+  const mode = document.getElementById('chatMode').value;
+  document.getElementById('accessCodeLabel').hidden = mode !== 'ai';
+  if (mode !== 'ai') document.getElementById('chatAccessCode').value = '';
+  document.getElementById('chatStatus').textContent = mode === 'ai'
+    ? 'Live AI requires a resident access code. Questions and recent AI conversation are sent to the provider.'
+    : 'Reference finder: your search stays in this browser. Opening a source takes you to its publisher.';
+}
+
+function clearChat() {
+  if (chatBusy) return;
+  history = [];
+  document.getElementById('chatInput').value = '';
+  document.getElementById('chatAccessCode').value = '';
+  document.getElementById('chatMessages').replaceChildren();
+  addMsg('ai', 'Conversation cleared. Enter a simulated learning question, or select official reference finder.');
+}
+
+function addReferences(question, lead) {
+  const bubble = addMsg('ai', lead || 'Official reference suggestions (keyword matching, not an AI answer). Verify current guidelines and local protocols.');
+  const selected = REFERENCES.filter(item => item.terms.test(question));
+  const list = document.createElement('ul');
+  list.style.cssText = 'padding-left:1.2rem;margin-top:.65rem;line-height:1.8;';
+  for (const item of selected.length ? selected : REFERENCES) {
+    const li = document.createElement('li');
+    const a = document.createElement('a');
+    a.href = item.url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.style.color = 'var(--blue)';
+    a.textContent = item.title;
+    li.appendChild(a);
+    list.appendChild(li);
+  }
+  bubble.appendChild(list);
+}
 
 function quickAsk(q) {
+  if (chatBusy) return;
   document.getElementById('chatInput').value = q;
   sendMsg();
 }
 
+function setChatBusy(busy) {
+  chatBusy = busy;
+  for (const id of ['chatInput','sendBtn','chatMode','chatAccessCode','clearChat']) document.getElementById(id).disabled = busy;
+  document.querySelectorAll('#chatChips .chip').forEach(button => button.disabled = busy);
+  document.getElementById('typingDots').classList.toggle('active', busy);
+}
+
+const CHAT_ERRORS = {
+  NOT_CONFIGURED: 'Live AI is not configured on this deployment. Ask the administrator to configure the server-side API key and access code.',
+  ACCESS_REQUIRED: 'The resident access code was missing or incorrect. Check with your administrator.',
+  RATE_LIMITED: 'Too many attempts. Wait a minute and try again.',
+  PROVIDER_BUSY: 'The AI provider is busy or rate-limited. Try again later.',
+  PROVIDER_CONFIGURATION: 'The AI provider could not authorize the request or model. Ask the administrator to check the API key and model configuration.',
+  PROVIDER_UNAVAILABLE: 'The AI provider is temporarily unavailable.',
+  EMPTY_REPLY: 'The AI provider returned no text. Try again or use official references.'
+};
+
 async function sendMsg() {
   const input = document.getElementById('chatInput');
   const msg = input.value.trim();
-  if (!msg) return;
-
+  if (!msg || chatBusy) return;
+  if (msg.length > 2000) {
+    document.getElementById('chatStatus').textContent = 'Please shorten your question to 2,000 characters or fewer.';
+    return;
+  }
+  const mode = document.getElementById('chatMode').value;
+  const accessCode = document.getElementById('chatAccessCode').value;
+  if (mode === 'ai' && !accessCode) {
+    document.getElementById('chatStatus').textContent = 'Enter the resident access code, or choose the free official reference finder.';
+    document.getElementById('chatAccessCode').focus();
+    return;
+  }
   addMsg('user', msg);
   input.value = '';
-  input.disabled = true;
-  document.getElementById('sendBtn').disabled = true;
-  document.getElementById('typingDots').classList.add('active');
-
+  if (mode === 'references') {
+    addReferences(msg);
+    return;
+  }
+  setChatBusy(true);
+  document.getElementById('chatStatus').textContent = 'Contacting live AI tutor…';
   try {
-    const res = await fetch('https://api.anthropic.com/v1/messages', {
+    // Same-origin backend holds the provider API key. Keep only recent conversation.
+    let recent = history.slice(-8);
+    while (recent.reduce((sum, turn) => sum + turn.content.length, 0) > 12000) recent = recent.slice(2);
+    const res = await fetch('/.netlify/functions/resident-chat', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'anthropic-version': '2023-06-01',
-        'anthropic-dangerous-direct-browser-access': 'true'
-      },
-      body: JSON.stringify({
-        model: 'claude-sonnet-4-20250514',
-        max_tokens: 1000,
-        system: `You are a clinical reference assistant for OB/GYN residents, providing concise, evidence-based answers strictly grounded in ACOG Practice Bulletin No. 222: Gestational Hypertension and Preeclampsia.
-
-Format responses for a busy resident: lead with the direct clinical answer, then supporting details. Use bullet points for lists of criteria, medications, or steps. Include specific numbers (BP thresholds, doses, gestational age cutoffs) whenever relevant.
-
-Always include the evidence grade (Grade A/B/C) when citing specific ACOG recommendations. If a question goes beyond PB-222, note that clearly and provide general obstetric guidance.
-
-Never provide personalized patient-specific advice. End each response with a 1-line clinical pearl or key teaching point.`,
-        messages: [...history, { role: 'user', content: msg }]
-      })
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: msg, history: recent, accessCode }),
+      signal: AbortSignal.timeout(29_000)
     });
-
-    const data = await res.json();
-    if (!res.ok) {
-      const errMsg = data?.error?.message || JSON.stringify(data) || 'API error ' + res.status;
-      addMsg('ai', '⚠️ API Error: ' + errMsg);
+    let data;
+    try { data = await res.json(); } catch { data = {}; }
+    if (!res.ok || typeof data.reply !== 'string' || !data.reply.trim()) {
+      const explanation = CHAT_ERRORS[data.error] || 'Live AI is unavailable on this deployment.';
+      addReferences(msg, explanation + ' Here are official source suggestions instead (not an AI-generated answer).');
+      document.getElementById('chatStatus').textContent = explanation;
     } else {
-      const reply = data.content?.[0]?.text || 'Empty response from API.';
-      history.push({ role: 'user', content: msg }, { role: 'assistant', content: reply });
-      addMsg('ai', reply);
+      addMsg('ai', data.reply + (data.truncated ? '\n\n[Response truncated — ask a narrower question.]' : ''));
+      history = [...recent, { role: 'user', content: msg }, { role: 'assistant', content: data.reply.slice(0, 4000) }].slice(-8);
+      document.getElementById('chatStatus').textContent = 'AI response received. Verify the answer with current guidelines.';
     }
-  } catch (err) {
-    addMsg('ai', '⚠️ Connection error: ' + err.message);
+  } catch {
+    addReferences(msg, 'Live AI could not be reached. Here are official source suggestions instead (not an AI-generated answer).');
+    document.getElementById('chatStatus').textContent = 'Live AI unavailable. The reference finder remains available.';
   } finally {
-    input.disabled = false;
-    document.getElementById('sendBtn').disabled = false;
-    document.getElementById('typingDots').classList.remove('active');
+    setChatBusy(false);
     input.focus();
   }
 }
@@ -2175,15 +2257,24 @@ function addMsg(role, text) {
 
   const bubble = document.createElement('div');
   bubble.className = 'msg-bubble';
-  bubble.innerHTML = text
-    .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-    .replace(/\n\n/g, '<br><br>')
-    .replace(/\n/g, '<br>');
+  // Treat all user and model output as text; never insert it as HTML.
+  bubble.style.whiteSpace = 'pre-wrap';
+  bubble.style.overflowWrap = 'anywhere';
+  for (const [i, part] of String(text).split(/\*\*(.*?)\*\*/gs).entries()) {
+    if (i % 2 === 1) {
+      const strong = document.createElement('strong');
+      strong.textContent = part;
+      bubble.appendChild(strong);
+    } else {
+      bubble.appendChild(document.createTextNode(part));
+    }
+  }
 
   div.appendChild(avatar);
   div.appendChild(bubble);
   container.appendChild(div);
   container.scrollTop = container.scrollHeight;
+  return bubble;
 }
 </script>
 </body>
