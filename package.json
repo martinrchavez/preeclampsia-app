@@ -1,7 +1,11 @@
 {
-  "name": "preeclampsia-app",
-  "version": "1.0.0",
+  "name": "preeclampsia-resident-ai",
+  "version": "1.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
   "dependencies": {
-    "node-fetch": "^2.6.7"
+    "openai": "^5.0.0"
   }
 }
